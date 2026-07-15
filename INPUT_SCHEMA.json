@@ -1,71 +1,72 @@
 {
-  "title": "YouTube Scraper Input",
+  "title": "Instagram Profile & Hashtag Scraper",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
-    "searchQueries": {
-      "title": "Search Queries",
+    "usernames": {
+      "title": "Instagram Usernames",
       "type": "array",
-      "description": "YouTube search keywords",
+      "description": "List of Instagram usernames to scrape (e.g., natgeo, cristiano). Do not include the '@' symbol.",
       "editor": "stringList",
-      "prefill": ["python tutorial 2024"]
+      "prefill": ["natgeo"]
     },
-    "channelUrls": {
-      "title": "Channel URLs",
+    "hashtags": {
+      "title": "Hashtags",
       "type": "array",
-      "description": "YouTube channel URLs to scrape",
+      "description": "List of hashtags to scrape (e.g., travel, food). Do not include the '#' symbol.",
       "editor": "stringList",
-      "prefill": []
+      "prefill": ["travel"]
     },
-    "videoUrls": {
-      "title": "Video URLs",
+    "loginCookies": {
+      "title": "Login Cookies (Optional but Highly Recommended)",
       "type": "array",
-      "description": "Direct YouTube video URLs",
-      "editor": "stringList",
-      "prefill": []
+      "description": "Paste your Instagram browser cookies here to avoid login walls and IP blocks. You can get this using 'EditThisCookie' Chrome extension. Format: [{name: 'sessionid', value: '...'}, ...]",
+      "editor": "json",
+      "prefill": [
+        {
+          "domain": ".instagram.com",
+          "name": "sessionid",
+          "value": "your_session_id_here"
+        },
+        {
+          "domain": ".instagram.com",
+          "name": "csrftoken",
+          "value": "your_csrftoken_here"
+        }
+      ]
     },
-    "maxVideosPerChannel": {
-      "title": "Max Videos Per Channel",
+    "maxPostsPerProfile": {
+      "title": "Max Posts per Profile",
       "type": "integer",
-      "description": "Maximum videos to scrape per channel",
-      "default": 30,
+      "description": "Maximum number of posts to scrape from each profile.",
+      "default": 12,
       "minimum": 1,
-      "maximum": 500
+      "maximum": 1000
     },
-    "maxResultsPerSearch": {
-      "title": "Max Results Per Search",
+    "maxPostsPerHashtag": {
+      "title": "Max Posts per Hashtag",
       "type": "integer",
-      "description": "Maximum videos per search query",
+      "description": "Maximum number of posts to scrape for each hashtag.",
       "default": 20,
       "minimum": 1,
-      "maximum": 100
+      "maximum": 1000
     },
     "scrapeComments": {
       "title": "Scrape Comments",
       "type": "boolean",
-      "description": "Extract top comments from each video",
+      "description": "Check this box if you want to extract comments from the posts/reels.",
       "default": false
-    },
-    "maxCommentsPerVideo": {
-      "title": "Max Comments Per Video",
-      "type": "integer",
-      "description": "Maximum comments per video",
-      "default": 20,
-      "minimum": 1,
-      "maximum": 100
-    },
-    "scrapeChannel": {
-      "title": "Scrape Channel Info",
-      "type": "boolean",
-      "description": "Extract channel details (subscribers, description, etc)",
-      "default": true
     },
     "proxyConfiguration": {
       "title": "Proxy Configuration",
       "type": "object",
-      "description": "Proxy settings",
+      "description": "Select proxy settings. For Instagram, 'RESIDENTIAL' is highly recommended to avoid blocks.",
       "editor": "proxy",
-      "prefill": { "useApifyProxy": false }
+      "default": {
+        "useApifyProxy": true,
+        "apifyProxyGroups": ["RESIDENTIAL"]
+      }
     }
-  }
+  },
+  "required": []
 }
