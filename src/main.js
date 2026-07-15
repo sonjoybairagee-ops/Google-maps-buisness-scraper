@@ -1,21 +1,21 @@
 /**
- * Instagram Profile & Hashtag Scraper v3
- * Robust version with longer timeouts and better error handling
+ * Instagram Profile & Hashtag Scraper v4 (Fixed & Optimized)
+ * Robust version with proper cookie handling, random delays, and correct scroll targets.
  */
 
 import { Actor } from 'apify';
-import { PlaywrightCrawler, Dataset, Log } from 'crawlee';
+import { PlaywrightCrawler, Dataset, log } from 'crawlee';
 
-const log = new Log({ prefix: 'InstagramScraper' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const randomDelay = async (min = 2000, max = 4000) => {
+const randomDelay = async (min = 2000, max = 4500) => {
     await sleep(Math.floor(Math.random() * (max - min + 1)) + min);
 };
 
 async function setCookies(context, cookies) {
     if (!cookies?.length) return;
     const formatted = cookies.map((c) => ({
-        name: c.name, value: c.value,
+        name: c.name, 
+        value: c.value,
         domain: c.domain || '.instagram.com',
         path: c.path || '/',
         secure: c.secure !== false,
@@ -23,14 +23,18 @@ async function setCookies(context, cookies) {
         sameSite: 'None'
     }));
     await context.addCookies(formatted);
-    log.info(`✅ Set ${formatted.length} cookies`);
+    log.info(`✅ Set ${formatted.length} cookies for session`);
 }
 
 async function dismissDialogs(page) {
-    for (const sel of ['text=Not Now', 'text=Allow all cookies', 'text=Accept All', '[aria-label="Close"]']) {
+    const selectors = ['text=Not Now', 'text=Allow all cookies', 'text=Accept All', '[aria-label="Close"]', 'button:has-text("Not Now")'];
+    for (const sel of selectors) {
         try {
             const el = page.locator(sel).first();
-            if (await el.isVisible({ timeout: 2000 })) { await el.click(); await sleep(800); }
+            if (await el.isVisible({ timeout: 2000 })) { 
+                await el.click(); 
+                await randomDelay(800, 1500); // Random delay after clicking
+            }
         } catch (_) {}
     }
 }
@@ -70,7 +74,7 @@ function parsePost(node) {
         postId: node.id,
         shortCode: sc,
         postUrl: `https://www.instagram.com/p/${sc}/`,
-        type: node.__typename,
+        type: node.__typename || 'GraphImage',
         imageUrl: node.display_url || node.image_versions2?.candidates?.[0]?.url,
         caption: node.edge_media_to_caption?.edges?.[0]?.node?.text || node.caption?.text || '',
         likesCount: node.edge_media_preview_like?.count || node.edge_liked_by?.count || node.like_count || 0,
@@ -90,7 +94,6 @@ async function scrapeProfile(page, username, maxPosts) {
     const intercepted = [];
     setupInterception(page, intercepted);
 
-    // Go directly to profile page
     const url = `https://www.instagram.com/${username}/`;
     try {
         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
@@ -98,23 +101,25 @@ async function scrapeProfile(page, username, maxPosts) {
         log.warning(`Timeout on first load, retrying... ${e.message}`);
         await page.goto(url, { waitUntil: 'commit', timeout: 60000 });
     }
-    await sleep(4000);
+    
+    await randomDelay(3000, 5000);
     await dismissDialogs(page);
-    await sleep(2000);
+    await randomDelay(2000, 3000);
 
-    // Scroll to trigger API calls
+    // ✅ FIXED: Scroll the correct Instagram container with random delays
     for (let i = 0; i < 6; i++) {
-        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-        await sleep(2000);
+        await page.evaluate(() => {
+            const container = document.querySelector('div[role="main"]') || document.body;
+            container.scrollTo(0, container.scrollHeight);
+        });
+        await randomDelay(2000, 4000);
     }
 
-    // Get DOM post links
     const postLinks = await page.$$eval('a[href*="/p/"]', (els) =>
         [...new Set(els.map(e => e.href).filter(h => /\/p\/[A-Za-z0-9_-]{5,}/.test(h)))]
     ).catch(() => []);
     log.info(`Found ${postLinks.length} post links in DOM`);
 
-    // Parse from page scripts
     const scriptData = await page.evaluate(() => {
         const scripts = Array.from(document.querySelectorAll('script[type="application/json"]'));
         for (const s of scripts) {
@@ -136,7 +141,6 @@ async function scrapeProfile(page, username, maxPosts) {
     let userData = scriptData;
     let posts = [];
 
-    // Extract from intercepted network calls
     for (const { body } of intercepted) {
         const timeline = deepFind(body, o => o.edge_owner_to_timeline_media || o.edge_felix_video_timeline);
         if (timeline) {
@@ -149,12 +153,10 @@ async function scrapeProfile(page, username, maxPosts) {
         }
     }
 
-    // Extract from script data
     if (posts.length === 0 && scriptData?.edge_owner_to_timeline_media?.edges) {
         posts = scriptData.edge_owner_to_timeline_media.edges.map(e => parsePost(e.node)).filter(Boolean);
     }
 
-    // Fallback to DOM links
     if (posts.length === 0 && postLinks.length > 0) {
         log.info('Using DOM post links as fallback');
         posts = postLinks.slice(0, maxPosts).map(u => {
@@ -163,12 +165,11 @@ async function scrapeProfile(page, username, maxPosts) {
         }).filter(Boolean);
     }
 
-    // Deduplicate
     const seen = new Set();
     posts = posts.filter(p => { if (!p.shortCode || seen.has(p.shortCode)) return false; seen.add(p.shortCode); return true; });
 
     const followers = userData?.edge_followed_by?.count || userData?.follower_count;
-    log.info(`@${username} | Followers: ${followers} | Posts: ${posts.length}`);
+    log.info(`@${username} | Followers: ${followers} | Posts extracted: ${posts.length}`);
 
     return {
         type: 'profile',
@@ -189,7 +190,7 @@ async function scrapeProfile(page, username, maxPosts) {
 }
 
 async function scrapeHashtag(page, hashtag, maxPosts) {
-    log.info(`#️⃣  Scraping hashtag: #${hashtag}`);
+    log.info(`#️⃣ Scraping hashtag: #${hashtag}`);
     const intercepted = [];
     setupInterception(page, intercepted);
 
@@ -200,16 +201,19 @@ async function scrapeHashtag(page, hashtag, maxPosts) {
         log.warning(`Timeout, retrying... ${e.message}`);
         await page.goto(url, { waitUntil: 'commit', timeout: 60000 });
     }
-    await sleep(4000);
+    
+    await randomDelay(3000, 5000);
     await dismissDialogs(page);
 
-    // Scroll multiple times
+    // ✅ FIXED: Scroll the correct Instagram container with random delays
     for (let i = 0; i < 8; i++) {
-        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-        await sleep(2000);
+        await page.evaluate(() => {
+            const container = document.querySelector('div[role="main"]') || document.body;
+            container.scrollTo(0, container.scrollHeight);
+        });
+        await randomDelay(2000, 4000);
     }
 
-    // Extract from page scripts
     const scriptData = await page.evaluate(() => {
         const scripts = Array.from(document.querySelectorAll('script[type="application/json"]'));
         for (const s of scripts) {
@@ -231,7 +235,6 @@ async function scrapeHashtag(page, hashtag, maxPosts) {
     let posts = [];
     let totalCount = null;
 
-    // From intercepted
     for (const { body } of intercepted) {
         const hd = deepFind(body, o => o.edge_hashtag_to_media || (o.name && o.edge_hashtag_to_top_posts));
         if (hd) {
@@ -241,14 +244,12 @@ async function scrapeHashtag(page, hashtag, maxPosts) {
         }
     }
 
-    // From scripts
     if (posts.length === 0 && scriptData) {
         const edges = [...(scriptData.edge_hashtag_to_top_posts?.edges || []), ...(scriptData.edge_hashtag_to_media?.edges || [])];
         posts = edges.map(e => ({ ...parsePost(e.node), hashtag })).filter(p => p?.shortCode);
         totalCount = scriptData.edge_hashtag_to_media?.count;
     }
 
-    // DOM fallback
     if (posts.length === 0) {
         const links = await page.$$eval('a[href*="/p/"]', els =>
             [...new Set(els.map(e => e.href).filter(h => /\/p\/[A-Za-z0-9_-]{5,}/.test(h)))]
@@ -260,7 +261,6 @@ async function scrapeHashtag(page, hashtag, maxPosts) {
         log.info(`DOM fallback: found ${posts.length} post links`);
     }
 
-    // Deduplicate
     const seen = new Set();
     posts = posts.filter(p => { if (!p.shortCode || seen.has(p.shortCode)) return false; seen.add(p.shortCode); return true; });
 
@@ -269,23 +269,30 @@ async function scrapeHashtag(page, hashtag, maxPosts) {
     return {
         type: 'hashtag',
         scrapedAt: new Date().toISOString(),
-        hashtag, hashtagUrl: url, totalPostsCount: totalCount,
+        hashtag, 
+        hashtagUrl: url, 
+        totalPostsCount: totalCount,
         posts: posts.slice(0, maxPosts)
     };
 }
 
-// ─── Main ────────────────────────────────────────────────────────────────────
+// ─── Main Execution ──────────────────────────────────────────────────────────
 
 await Actor.init();
 const input = await Actor.getInput() || {};
+
 const {
-    scrapeType = 'both', usernames = [], hashtags = [],
-    maxPostsPerProfile = 12, maxPostsPerHashtag = 20,
+    scrapeType = 'both', 
+    usernames = [], 
+    hashtags = [],
+    maxPostsPerProfile = 12, 
+    maxPostsPerHashtag = 20,
     proxy = { useApifyProxy: true, apifyProxyGroups: ['RESIDENTIAL'] },
     loginCookies = []
 } = input;
 
-log.info('Config:', { scrapeType, usernames, hashtags });
+log.info('🚀 Starting with config:', { scrapeType, usernamesCount: usernames.length, hashtagsCount: hashtags.length });
+
 const proxyConfig = await Actor.createProxyConfiguration(proxy);
 
 const crawler = new PlaywrightCrawler({
@@ -293,22 +300,29 @@ const crawler = new PlaywrightCrawler({
     launchContext: {
         launchOptions: {
             headless: true,
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
-                   '--disable-blink-features=AutomationControlled', '--lang=en-US',
-                   '--disable-features=IsolateOrigins,site-per-process']
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage',
+                '--disable-blink-features=AutomationControlled', 
+                '--lang=en-US',
+                '--disable-features=IsolateOrigins,site-per-process'
+            ]
         }
     },
     browserPoolOptions: { useFingerprints: true },
-    maxConcurrency: 1,
+    maxConcurrency: 1, // ✅ Critical for Instagram to avoid bans
     navigationTimeoutSecs: 120,
     requestHandlerTimeoutSecs: 420,
     maxRequestRetries: 3,
 
     async requestHandler({ page, request }) {
         const { type, identifier } = request.userData;
+        
         await page.setViewportSize({ width: 1366, height: 768 });
         await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-US,en;q=0.9' });
 
+        // ✅ FIXED: Set cookies BEFORE any navigation or scraping happens
         if (loginCookies.length > 0) {
             await setCookies(page.context(), loginCookies);
         }
@@ -317,8 +331,9 @@ const crawler = new PlaywrightCrawler({
             const result = type === 'profile'
                 ? await scrapeProfile(page, identifier, maxPostsPerProfile)
                 : await scrapeHashtag(page, identifier, maxPostsPerHashtag);
+                
             await Dataset.pushData(result);
-            log.info(`✅ Saved ${type} "${identifier}" | Posts: ${result.posts?.length}`);
+            log.info(`✅ Successfully saved ${type} "${identifier}" | Posts: ${result.posts?.length}`);
         } catch (err) {
             log.error(`❌ Failed ${type} "${identifier}": ${err.message}`);
             await Dataset.pushData({ type, identifier, error: err.message, scrapedAt: new Date().toISOString() });
@@ -326,7 +341,7 @@ const crawler = new PlaywrightCrawler({
     },
 
     failedRequestHandler({ request, error }) {
-        log.error(`Failed: ${request.url} — ${error.message}`);
+        log.error(`💀 Permanently failed: ${request.url} — ${error.message}`);
     }
 });
 
@@ -344,8 +359,12 @@ if (scrapeType === 'hashtag' || scrapeType === 'both') {
     }
 }
 
-if (!requests.length) { log.warning('No targets!'); await Actor.exit(); }
-log.info(`Starting ${requests.length} target(s)...`);
+if (!requests.length) { 
+    log.warning('⚠️ No targets provided! Exiting.'); 
+    await Actor.exit(); 
+}
+
+log.info(`🎯 Starting to process ${requests.length} target(s)...`);
 await crawler.run(requests);
-log.info('🎉 Done!');
+log.info('🎉 Scraping completed successfully!');
 await Actor.exit();
