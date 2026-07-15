@@ -155,3 +155,8 @@ For better scraping results, provide your Instagram session cookies:
 | Rate limit errors | Increase delays, reduce concurrency |
 | Private profile | Must follow the account first |
 | Login wall | Provide `loginCookies` in input |
+
+---
+
+## Support
+For issues or questions, contact: sonjoy.bairagee@gmsil.com
